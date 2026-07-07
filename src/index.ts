@@ -1,0 +1,69 @@
+import express from "express";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { config } from "./config.js";
+import { authInfoOf, bearerAuthMiddleware, protectedResourceMetadata } from "./auth.js";
+import { supabaseForToken } from "./supabase.js";
+import { buildServer } from "./tools.js";
+
+const app = express();
+app.use(express.json());
+
+// 헬스체크 (Portainer/리버스 프록시용)
+app.get("/healthz", (_req, res) => {
+  res.json({ ok: true });
+});
+
+// RFC 9728 Protected Resource Metadata — MCP 클라이언트가 인증 서버(Supabase)를 발견하는 경로
+// (경로 접미 형태 /.well-known/oauth-protected-resource/mcp 를 요청하는 클라이언트도 있어 둘 다 제공)
+app.get(
+  ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"],
+  (_req, res) => {
+    res.json(protectedResourceMetadata);
+  },
+);
+
+// MCP 엔드포인트 — stateless: 요청마다 서버/트랜스포트를 새로 구성
+app.post("/mcp", bearerAuthMiddleware, async (req, res) => {
+  try {
+    const auth = authInfoOf(req);
+    const supabase = supabaseForToken(auth.token);
+    const server = buildServer(supabase);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error) {
+    console.error("MCP 요청 처리 실패:", error);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: "2.0",
+        error: { code: -32603, message: "Internal server error" },
+        id: null,
+      });
+    }
+  }
+});
+
+// stateless 모드에서는 세션 스트림/종료 요청 미지원
+const methodNotAllowed = (_req: express.Request, res: express.Response) => {
+  res.status(405).json({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: "Method not allowed." },
+    id: null,
+  });
+};
+app.get("/mcp", methodNotAllowed);
+app.delete("/mcp", methodNotAllowed);
+
+app.listen(config.port, () => {
+  console.log(`wherewasit-mcp listening on :${config.port}`);
+  console.log(`  resource:  ${config.publicUrl}/mcp`);
+  console.log(`  auth:      ${config.supabaseUrl}/auth/v1`);
+});

@@ -1,11 +1,7 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.python-version
+# Node
+node_modules/
 dist/
-*.egg-info/
+*.tsbuildinfo
 
 # Env / secrets
 .env

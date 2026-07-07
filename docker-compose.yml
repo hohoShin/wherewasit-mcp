@@ -1,0 +1,20 @@
+# Portainer 스택 배포용
+# - Portainer > Stacks > Add stack > Repository 에서 이 레포를 지정하면 됨
+# - 환경변수(SUPABASE_URL 등)는 Portainer 스택의 Environment variables에 입력
+#   (.env 파일을 서버에 두는 경우 env_file 사용 가능)
+services:
+  wherewasit-mcp:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      PUBLIC_URL: ${PUBLIC_URL}
+      PORT: "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

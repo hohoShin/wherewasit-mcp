@@ -8,26 +8,49 @@ Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으�
 
 ## 아키텍처
 
-- **FastMCP (Python 3.12+)** + Streamable HTTP transport
-- **인증**: Supabase Auth를 OAuth 2.1 Authorization Server로 직접 사용 (Supabase-as-AS)
-  - 이 서버는 Resource Server — RFC 9728 Protected Resource Metadata 제공, Bearer 토큰을 Supabase JWKS로 검증
-  - 사용자 격리는 애플리케이션 코드가 아닌 **Supabase RLS(DB 레벨)** 가 강제
-  - `service_role` 키는 어디에도 사용하지 않음 — 모든 DB 호출은 사용자 본인의 JWT pass-through
+- **Node.js 22 + TypeScript** — `@modelcontextprotocol/sdk` **1.29.0 (pin)** + Express, Streamable HTTP transport (stateless)
+  - SDK v2(2026-07-28 출시 예정)로는 정식 릴리스 후 공식 codemod(`v1-to-v2`)로 이행
+- **인증**: Supabase Auth를 OAuth 2.1 Authorization Server로 사용, 이 서버는 **Resource Server**
+  - RFC 9728 Protected Resource Metadata(`/.well-known/oauth-protected-resource`) 제공
+  - Bearer 토큰을 Supabase JWKS(`jose`)로 서명·issuer 검증 (SDK `requireBearerAuth` 미들웨어)
+  - 검증된 사용자 JWT를 `supabase-js`의 `accessToken` 옵션으로 pass-through → **사용자 격리는 DB의 RLS가 강제**
+  - `service_role` 키는 어디에도 사용하지 않음
 - **배포**: 자체 DigitalOcean 서버 — Docker 이미지를 **Portainer 스택**으로 배포
-  - Claude 커넥터는 HTTPS 필수 → 서버 리버스 프록시에 서브도메인 + TLS 연결 (예: `mcp.<도메인>`)
+  - Claude 커넥터는 HTTPS 필수 → 리버스 프록시에 서브도메인 + TLS 연결 (예: `mcp.<도메인>` → `:3000`)
 
 ## 노출 툴
 
 | 툴 | 동작 |
 |---|---|
 | `find_item(query)` | 이름/메모/태그로 물건 검색, 위치 경로 반환 (예: "거실 > TV장 왼쪽 서랍") |
-| `list_locations()` | 등록된 위치/수납공간 트리 |
+| `list_locations()` | 등록된 위치와 각 위치의 수납공간 목록 |
 | `get_item_detail(item_id)` | 물건 상세 정보 |
+
+## 로컬 개발
+
+```bash
+cp .env.example .env   # Supabase 접속 정보 입력
+npm install
+npm run dev            # tsx watch
+```
+
+## 배포 (Portainer)
+
+1. **Supabase 사전 조건**
+   - WhereWasIt 앱과 같은 프로젝트 사용 (스키마/RLS는 앱 레포 `supabase/migrations/` 적용됨)
+   - **비대칭 JWT 서명 키 활성화** (Dashboard > Settings > JWT Keys) — 레거시 HS256 방식은 JWKS 미제공
+   - **OAuth Server + Dynamic Client Registration 활성화** (Dashboard > Authentication > OAuth Server) — redirect URI 화이트리스트 설정
+2. Portainer > Stacks > Add stack > **Repository**에 이 레포 지정 (`docker-compose.yml` 사용)
+3. 환경변수 입력: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `PUBLIC_URL`(예: `https://mcp.example.com`)
+4. 리버스 프록시에서 `PUBLIC_URL` 서브도메인 → 컨테이너 `:3000` 연결 (TLS 필수)
+5. Claude.ai > Settings > Connectors > Add custom connector에 `https://mcp.<도메인>/mcp` 등록
+   → Supabase 로그인(Sign in with Apple)으로 인증 왕복 확인 ← **최우선 스파이크**
 
 ## 상태
 
-- [ ] B-1: FastMCP 스켈레톤 (pyproject, Dockerfile, docker-compose.yml)
+- [x] B-1: 스켈레톤 — Express + Streamable HTTP + JWKS 인증 미들웨어 + 툴 3종 + Docker
 - [ ] B-2: DO 서버 Portainer 스택 배포 + HTTPS 서브도메인 연결
 - [ ] B-3: Supabase OAuth AS 연동 + Claude 커넥터 인증 왕복 검증 ← 최우선 스파이크
-- [ ] B-4: 툴 구현 + RLS 격리 테스트
+  - [ ] 토큰 audience/resource 클레임 확인 후 aud 검증 추가 (`src/auth.ts` TODO)
+- [ ] B-4: RLS 격리 테스트 (2계정)
 - [ ] B-5: rate limit / 로깅
