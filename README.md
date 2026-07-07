@@ -46,6 +46,23 @@ npm run dev            # tsx watch
 5. Claude.ai > Settings > Connectors > Add custom connector에 `https://mcp.<도메인>/mcp` 등록
    → Supabase 로그인(Sign in with Apple)으로 인증 왕복 확인 ← **최우선 스파이크**
 
+## 운영 주의사항: Apple client secret 6개월 만료
+
+Claude 커넥터 인증은 Supabase 로그인 페이지의 **웹 Apple 로그인**을 거치는데,
+Apple은 웹 OAuth용 client secret으로 **.p8 개인키로 서명한 JWT**를 요구하며
+유효기간이 **최대 6개월**이다. 만료되면 커넥터의 Apple 로그인이 실패한다.
+
+- **.p8 키 발급**: Apple Developer > Certificates, Identifiers & Profiles > Keys에서
+  "Sign in with Apple" 키 생성 후 다운로드. **재다운로드 불가**이므로 안전한 곳에 보관
+  (분실 시 키를 새로 만들어야 함)
+- **secret 생성**: 보관한 .p8 키로 client secret JWT 생성
+  ([Supabase Apple 가이드](https://supabase.com/docs/guides/auth/social-login/auth-apple)의 생성 도구 참고)
+- **갱신 절차 (6개월마다)**: 새 secret JWT 생성 → Supabase Dashboard >
+  Authentication > Providers > Apple의 Secret Key 교체 — .p8 키가 있으면 몇 분 작업
+- **캘린더에 6개월 주기 리마인더 등록 권장**
+- 참고: iOS 앱의 네이티브 로그인(`signInWithIdToken`)은 secret을 쓰지 않으므로
+  만료돼도 앱 로그인은 영향 없음 (커넥터의 웹 로그인만 영향)
+
 ## 상태
 
 - [x] B-1: 스켈레톤 — Express + Streamable HTTP + JWKS 인증 미들웨어 + 툴 3종 + Docker
