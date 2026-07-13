@@ -25,6 +25,13 @@ Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으�
 | `find_item(query)` | 이름/메모/태그로 물건 검색, 위치 경로 반환 (예: "거실 > TV장 왼쪽 서랍") |
 | `list_locations()` | 등록된 위치와 각 위치의 수납공간 목록 |
 | `get_item_detail(item_id)` | 물건 상세 정보 |
+| `register_item(name, ...)` | 새 물건 등록 — 위치/수납공간을 **이름**으로 지정 (수납공간만 지정하면 위치 자동 연결), 메모·카테고리·태그·가격·구매일·유통기한·보증기한·바코드 지원 |
+| `update_item(item_id, ...)` | 물건 수정/이동 — 전달한 필드만 변경, `null`로 필드 비우기, 위치만 바꾸면 수납공간 연결 해제 |
+
+등록/수정 시 `id`는 서버가 `randomUUID()`로 생성하고(스키마에 DB default 없음),
+`updated_at`은 DB 트리거가 서버 시각으로 세팅하므로 iOS 앱의 pull 커서 동기화에 그대로 잡힌다.
+날짜 입력(`purchased_at`/`expires_at`/`warranty_expires_at`)은 **KST 자정**으로 정규화해 저장하고
+표시도 KST 기준 날짜로 변환한다 — iOS 앱의 로컬 자정 정규화(`Date+Korean.startOfDayLocal`)와 일치.
 
 ## 로컬 개발
 

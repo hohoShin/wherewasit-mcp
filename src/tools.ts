@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -11,10 +12,17 @@ interface ItemRow {
   photo_path: string | null;
   purchased_at: string | null;
   price: number | null;
+  expires_at: string | null;
+  warranty_expires_at: string | null;
+  barcode: string | null;
   created_at: string;
   locations: { name: string } | null;
   containers: { name: string } | null;
 }
+
+const ITEM_SELECT =
+  "id, name, item_description, category, tags, photo_path, purchased_at, price, " +
+  "expires_at, warranty_expires_at, barcode, created_at, locations(name), containers(name)";
 
 /** "거실 > TV장 왼쪽 서랍" 형태의 위치 경로 */
 function locationPath(row: ItemRow): string {
@@ -34,6 +42,37 @@ function formatItemLine(row: ItemRow, index?: number): string {
   return line;
 }
 
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/** timestamptz 문자열을 KST 기준 YYYY-MM-DD로 변환 (UTC 그대로 자르면 하루 밀림) */
+function kstDate(timestamp: string): string {
+  return new Date(new Date(timestamp).getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** YYYY-MM-DD 입력을 KST 자정 timestamptz로 정규화 — iOS 앱의 로컬 자정 정규화와 맞춤 */
+function kstMidnight(date: string | null | undefined): string | null {
+  return date ? `${date}T00:00:00+09:00` : null;
+}
+
+function formatItemDetail(row: ItemRow): string {
+  return [
+    `이름: ${row.name}`,
+    `위치: ${locationPath(row)}`,
+    row.category ? `카테고리: ${row.category}` : null,
+    row.tags.length > 0 ? `태그: ${row.tags.map((t) => `#${t}`).join(" ")}` : null,
+    row.item_description ? `메모: ${row.item_description}` : null,
+    row.purchased_at ? `구매일: ${kstDate(row.purchased_at)}` : null,
+    row.price != null ? `구매 가격: ${row.price.toLocaleString("ko-KR")}원` : null,
+    row.expires_at ? `유통기한: ${kstDate(row.expires_at)}` : null,
+    row.warranty_expires_at ? `보증기한: ${kstDate(row.warranty_expires_at)}` : null,
+    row.barcode ? `바코드: ${row.barcode}` : null,
+    `등록일: ${kstDate(row.created_at)}`,
+    `id: ${row.id}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** PostgREST or() 필터의 예약 문자를 공백으로 치환 (인젝션/파싱 오류 방지) */
 function sanitizeForOrFilter(query: string): string {
   return query.replace(/[,%().{}"'\\]/g, " ").replace(/\s+/g, " ").trim();
@@ -43,11 +82,114 @@ function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
 }
 
+function errorText(text: string) {
+  return { content: [{ type: "text" as const, text }], isError: true };
+}
+
 function errorResult(error: { message: string }) {
-  return {
-    content: [{ type: "text" as const, text: `조회 중 오류가 발생했습니다: ${error.message}` }],
-    isError: true,
-  };
+  return errorText(`조회 중 오류가 발생했습니다: ${error.message}`);
+}
+
+/** YYYY-MM-DD 형태의 날짜 입력 (timestamptz 컬럼에 그대로 전달) */
+const dateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD 형식이어야 합니다");
+
+const normalizeName = (s: string) => s.trim().toLowerCase();
+
+/**
+ * 이름으로 행 매칭 — 정확 일치 → 부분 일치(양방향 포함) → 토큰 일치(질의의 모든 단어가
+ * 이름에 포함, 예: "TV장 서랍" → "TV장 왼쪽 서랍") 순으로 시도.
+ * 후보가 여럿이면 candidates로 반환해 호출부가 재질문하게 한다.
+ */
+function matchByName<T extends { name: string }>(
+  rows: T[],
+  query: string,
+): { match?: T; candidates?: T[] } {
+  const q = normalizeName(query);
+  const tiers: ((name: string) => boolean)[] = [
+    (name) => name === q,
+    (name) => name.includes(q) || q.includes(name),
+    (name) => q.split(/\s+/).every((token) => name.includes(token)),
+  ];
+  for (const predicate of tiers) {
+    const hits = rows.filter((r) => predicate(normalizeName(r.name)));
+    if (hits.length === 1) return { match: hits[0] };
+    if (hits.length > 1) return { candidates: hits };
+  }
+  return {};
+}
+
+interface ResolvedPlace {
+  locationId: string | null;
+  containerId: string | null;
+}
+
+/**
+ * 위치/수납공간 이름을 id로 해석.
+ * - 수납공간만 지정되면 그 수납공간이 속한 위치를 자동으로 따라간다.
+ * - 못 찾으면 등록된 이름 목록을 담은 안내 문구를 반환한다.
+ */
+async function resolvePlace(
+  supabase: SupabaseClient,
+  locationName: string | undefined,
+  containerName: string | undefined,
+): Promise<ResolvedPlace | { errorMessage: string }> {
+  let locationId: string | null = null;
+
+  if (locationName) {
+    const { data, error } = await supabase
+      .from("locations")
+      .select("id, name")
+      .is("deleted_at", null);
+    if (error) return { errorMessage: `위치 조회 중 오류가 발생했습니다: ${error.message}` };
+
+    const rows = data ?? [];
+    const { match, candidates } = matchByName(rows, locationName);
+    if (candidates) {
+      return {
+        errorMessage: `'${locationName}'에 해당하는 위치가 여러 개입니다: ${candidates.map((r) => r.name).join(", ")}. 정확한 이름으로 다시 지정해주세요.`,
+      };
+    }
+    if (!match) {
+      const available = rows.map((r) => r.name).join(", ") || "없음";
+      return {
+        errorMessage: `'${locationName}' 위치를 찾지 못했습니다. 등록된 위치: ${available}`,
+      };
+    }
+    locationId = match.id;
+  }
+
+  let containerId: string | null = null;
+
+  if (containerName) {
+    let query = supabase
+      .from("containers")
+      .select("id, name, location_id")
+      .is("deleted_at", null);
+    if (locationId) query = query.eq("location_id", locationId);
+    const { data, error } = await query;
+    if (error) return { errorMessage: `수납공간 조회 중 오류가 발생했습니다: ${error.message}` };
+
+    const rows = data ?? [];
+    const { match, candidates } = matchByName(rows, containerName);
+    if (candidates) {
+      return {
+        errorMessage: `'${containerName}'에 해당하는 수납공간이 여러 개입니다: ${candidates.map((r) => r.name).join(", ")}. 정확한 이름으로 다시 지정해주세요.`,
+      };
+    }
+    if (!match) {
+      const scope = locationName ? `'${locationName}' 위치의 수납공간` : "등록된 수납공간";
+      const available = rows.map((r) => r.name).join(", ") || "없음";
+      return {
+        errorMessage: `'${containerName}' 수납공간을 찾지 못했습니다. ${scope}: ${available}`,
+      };
+    }
+    containerId = match.id;
+    if (!locationId) locationId = match.location_id;
+  }
+
+  return { locationId, containerId };
 }
 
 /** 요청 사용자의 Supabase 클라이언트로 스코프된 MCP 서버 생성 (stateless — 요청마다 새로 구성) */
@@ -74,9 +216,7 @@ export function buildServer(supabase: SupabaseClient): McpServer {
 
       const { data, error } = await supabase
         .from("items")
-        .select(
-          "id, name, item_description, category, tags, photo_path, purchased_at, price, created_at, locations(name), containers(name)",
-        )
+        .select(ITEM_SELECT)
         .is("deleted_at", null)
         .or(`name.ilike.%${q}%,item_description.ilike.%${q}%,tags.cs.{"${q}"}`)
         .limit(20);
@@ -143,9 +283,7 @@ export function buildServer(supabase: SupabaseClient): McpServer {
     async ({ item_id }) => {
       const { data, error } = await supabase
         .from("items")
-        .select(
-          "id, name, item_description, category, tags, photo_path, purchased_at, price, created_at, locations(name), containers(name)",
-        )
+        .select(ITEM_SELECT)
         .eq("id", item_id)
         .is("deleted_at", null)
         .maybeSingle();
@@ -153,18 +291,152 @@ export function buildServer(supabase: SupabaseClient): McpServer {
       if (error) return errorResult(error);
       if (!data) return textResult("해당 id의 물건을 찾지 못했습니다.");
 
+      return textResult(formatItemDetail(data as unknown as ItemRow));
+    },
+  );
+
+  server.registerTool(
+    "register_item",
+    {
+      title: "물건 등록",
+      description:
+        "새 물건을 등록합니다. 위치/수납공간은 이름으로 지정하며(list_locations로 확인 가능), " +
+        '수납공간만 지정하면 해당 위치가 자동으로 연결됩니다. 예: "건전지를 거실 TV장 왼쪽 서랍에 등록"',
+      inputSchema: {
+        name: z.string().min(1).describe("물건 이름"),
+        location_name: z
+          .string()
+          .optional()
+          .describe('보관 위치 이름 (예: "거실"). 생략 시 위치 미지정으로 등록'),
+        container_name: z
+          .string()
+          .optional()
+          .describe('수납공간 이름 (예: "TV장 왼쪽 서랍")'),
+        description: z.string().optional().describe("메모"),
+        category: z.string().optional().describe("카테고리"),
+        tags: z.array(z.string()).optional().describe("태그 목록 (# 없이)"),
+        price: z.number().nonnegative().optional().describe("구매 가격(원)"),
+        purchased_at: dateString.optional().describe("구매일 (YYYY-MM-DD)"),
+        expires_at: dateString.optional().describe("유통기한 (YYYY-MM-DD)"),
+        warranty_expires_at: dateString.optional().describe("보증기한 (YYYY-MM-DD)"),
+        barcode: z.string().optional().describe("바코드 번호"),
+      },
+    },
+    async (args) => {
+      const place = await resolvePlace(supabase, args.location_name, args.container_name);
+      if ("errorMessage" in place) return errorText(place.errorMessage);
+
+      const { data, error } = await supabase
+        .from("items")
+        .insert({
+          id: randomUUID(),
+          name: args.name.trim(),
+          location_id: place.locationId,
+          container_id: place.containerId,
+          item_description: args.description ?? null,
+          category: args.category ?? null,
+          tags: args.tags ?? [],
+          price: args.price ?? null,
+          purchased_at: kstMidnight(args.purchased_at),
+          expires_at: kstMidnight(args.expires_at),
+          warranty_expires_at: kstMidnight(args.warranty_expires_at),
+          barcode: args.barcode ?? null,
+        })
+        .select(ITEM_SELECT)
+        .single();
+
+      if (error) return errorText(`등록 중 오류가 발생했습니다: ${error.message}`);
+
       const row = data as unknown as ItemRow;
-      const lines = [
-        `이름: ${row.name}`,
-        `위치: ${locationPath(row)}`,
-        row.category ? `카테고리: ${row.category}` : null,
-        row.tags.length > 0 ? `태그: ${row.tags.map((t) => `#${t}`).join(" ")}` : null,
-        row.item_description ? `메모: ${row.item_description}` : null,
-        row.purchased_at ? `구매일: ${row.purchased_at.slice(0, 10)}` : null,
-        row.price != null ? `구매 가격: ${row.price.toLocaleString("ko-KR")}원` : null,
-        `등록일: ${row.created_at.slice(0, 10)}`,
-      ].filter(Boolean);
-      return textResult(lines.join("\n"));
+      return textResult(`물건을 등록했습니다.\n\n${formatItemDetail(row)}`);
+    },
+  );
+
+  server.registerTool(
+    "update_item",
+    {
+      title: "물건 수정",
+      description:
+        "물건 정보를 수정하거나 다른 위치로 이동합니다. 전달한 필드만 변경되며, " +
+        "null을 전달하면 해당 필드를 비웁니다. 위치만 바꾸면 기존 수납공간 연결은 해제됩니다.",
+      inputSchema: {
+        item_id: z.string().uuid().describe("find_item 결과에 포함된 물건 id (UUID)"),
+        name: z.string().min(1).optional().describe("새 이름"),
+        location_name: z
+          .string()
+          .optional()
+          .describe("이동할 위치 이름. 수납공간 없이 위치만 지정하면 수납공간 연결이 해제됨"),
+        container_name: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("이동할 수납공간 이름. null이면 수납공간 연결 해제"),
+        description: z.string().nullable().optional().describe("메모 (null이면 삭제)"),
+        category: z.string().nullable().optional().describe("카테고리 (null이면 삭제)"),
+        tags: z.array(z.string()).optional().describe("태그 전체 교체 (빈 배열이면 모두 제거)"),
+        price: z.number().nonnegative().nullable().optional().describe("구매 가격(원, null이면 삭제)"),
+        purchased_at: dateString.nullable().optional().describe("구매일 (YYYY-MM-DD, null이면 삭제)"),
+        expires_at: dateString.nullable().optional().describe("유통기한 (YYYY-MM-DD, null이면 삭제)"),
+        warranty_expires_at: dateString.nullable().optional().describe("보증기한 (YYYY-MM-DD, null이면 삭제)"),
+        barcode: z.string().nullable().optional().describe("바코드 번호 (null이면 삭제)"),
+      },
+    },
+    async ({ item_id, ...args }) => {
+      const { data: current, error: fetchError } = await supabase
+        .from("items")
+        .select("id")
+        .eq("id", item_id)
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (fetchError) return errorResult(fetchError);
+      if (!current) return textResult("해당 id의 물건을 찾지 못했습니다.");
+
+      const patch: Record<string, unknown> = {};
+      if (args.name !== undefined) patch.name = args.name.trim();
+      if (args.description !== undefined) patch.item_description = args.description;
+      if (args.category !== undefined) patch.category = args.category;
+      if (args.tags !== undefined) patch.tags = args.tags;
+      if (args.price !== undefined) patch.price = args.price;
+      if (args.purchased_at !== undefined) patch.purchased_at = kstMidnight(args.purchased_at);
+      if (args.expires_at !== undefined) patch.expires_at = kstMidnight(args.expires_at);
+      if (args.warranty_expires_at !== undefined) patch.warranty_expires_at = kstMidnight(args.warranty_expires_at);
+      if (args.barcode !== undefined) patch.barcode = args.barcode;
+
+      if (args.location_name !== undefined || args.container_name !== undefined) {
+        const place = await resolvePlace(
+          supabase,
+          args.location_name,
+          args.container_name ?? undefined,
+        );
+        if ("errorMessage" in place) return errorText(place.errorMessage);
+
+        // 위치만 이동하면 기존 수납공간은 새 위치와 어긋나므로 연결 해제
+        if (args.location_name !== undefined) patch.location_id = place.locationId;
+        if (args.container_name !== undefined) {
+          patch.container_id = place.containerId;
+          // 수납공간만 지정된 경우 그 수납공간의 위치를 따라감
+          if (place.locationId !== null) patch.location_id = place.locationId;
+        } else if (args.location_name !== undefined) {
+          patch.container_id = null;
+        }
+      }
+
+      if (Object.keys(patch).length === 0) {
+        return textResult("변경할 내용이 없습니다. 수정할 필드를 함께 전달해주세요.");
+      }
+
+      const { data, error } = await supabase
+        .from("items")
+        .update(patch)
+        .eq("id", item_id)
+        .is("deleted_at", null)
+        .select(ITEM_SELECT)
+        .single();
+
+      if (error) return errorText(`수정 중 오류가 발생했습니다: ${error.message}`);
+
+      const row = data as unknown as ItemRow;
+      return textResult(`물건 정보를 수정했습니다.\n\n${formatItemDetail(row)}`);
     },
   );
 
