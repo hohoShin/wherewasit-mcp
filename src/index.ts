@@ -5,6 +5,7 @@ import { authInfoOf, bearerAuthMiddlewareFor, protectedResourceMetadata } from "
 import { supabaseForToken } from "./supabase.js";
 import { buildServer } from "./tools.js";
 import { createPhotoUploadRouter } from "./photoUpload.js";
+import { createConsentRouter } from "./consent.js";
 import { rateLimiter, requestBaseUrl, requestLogger } from "./middleware.js";
 
 /** 명시된 PUBLIC_URL 우선, 없으면 요청 헤더에서 자동 감지 */
@@ -33,6 +34,9 @@ app.get(
 // 사진 업로드 — MCP 툴이 발급한 1회용 토큰으로 인증 (Bearer 불필요)
 app.use("/upload", rateLimiter({ windowMs: 60_000, max: 30 }));
 app.use(createPhotoUploadRouter(supabaseForToken));
+
+// OAuth 동의 화면 — Supabase OAuth 서버가 {SITE_URL}/oauth/consent로 위임
+app.use(createConsentRouter());
 
 // MCP 엔드포인트 — stateless: 요청마다 서버/트랜스포트를 새로 구성
 app.post(
