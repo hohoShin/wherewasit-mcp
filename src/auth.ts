@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { Request, RequestHandler } from "express";
-import { authIssuer, config, mcpResourceUrl } from "./config.js";
+import { authIssuer } from "./config.js";
 
 /**
  * Supabase Auth JWKS로 Bearer JWT 서명/issuer 검증.
@@ -30,11 +30,16 @@ async function verifyAccessToken(token: string): Promise<AuthInfo> {
   };
 }
 
-/** 401 시 WWW-Authenticate 헤더로 PRM 위치를 안내하는 SDK 미들웨어 */
-export const bearerAuthMiddleware: RequestHandler = requireBearerAuth({
-  verifier: { verifyAccessToken },
-  resourceMetadataUrl: `${config.publicUrl}/.well-known/oauth-protected-resource`,
-});
+/**
+ * 401 시 WWW-Authenticate 헤더로 PRM 위치를 안내하는 SDK 미들웨어.
+ * baseUrl이 요청마다 달라질 수 있어(PUBLIC_URL 자동 감지) 요청 시점에 구성한다.
+ */
+export function bearerAuthMiddlewareFor(baseUrl: string): RequestHandler {
+  return requireBearerAuth({
+    verifier: { verifyAccessToken },
+    resourceMetadataUrl: `${baseUrl}/.well-known/oauth-protected-resource`,
+  });
+}
 
 /** requireBearerAuth가 req.auth에 심어둔 검증 결과 조회 */
 export function authInfoOf(req: Request): AuthInfo {
@@ -46,8 +51,10 @@ export function authInfoOf(req: Request): AuthInfo {
 }
 
 /** RFC 9728 Protected Resource Metadata 응답 본문 */
-export const protectedResourceMetadata = {
-  resource: mcpResourceUrl,
-  authorization_servers: [authIssuer],
-  bearer_methods_supported: ["header"],
-} as const;
+export function protectedResourceMetadata(baseUrl: string) {
+  return {
+    resource: `${baseUrl}/mcp`,
+    authorization_servers: [authIssuer],
+    bearer_methods_supported: ["header"],
+  } as const;
+}

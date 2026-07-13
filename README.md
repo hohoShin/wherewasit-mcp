@@ -70,6 +70,9 @@ npm run dev            # tsx watch
    - **OAuth Server + Dynamic Client Registration 활성화** (Dashboard > Authentication > OAuth Server) — redirect URI 화이트리스트 설정
 2. Portainer > Stacks > Add stack > **Repository**에 이 레포 지정 (`docker-compose.yml` 사용)
 3. 환경변수 입력: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `PUBLIC_URL`(예: `https://mcp.example.com`)
+   - `PUBLIC_URL`은 **선택** — 미설정 시 요청의 Host/X-Forwarded-* 헤더로 자동 감지하므로,
+     배포 후에야 엔드포인트가 나오는 플랫폼이면 비워두고 시작해도 된다.
+     주소 확정 후에는 명시를 권장 (Host 헤더 위조 표면 제거)
 4. 리버스 프록시에서 `PUBLIC_URL` 서브도메인 → 컨테이너 `:3000` 연결 (TLS 필수)
 5. Claude.ai > Settings > Connectors > Add custom connector에 `https://mcp.<도메인>/mcp` 등록
    → Supabase 로그인(Sign in with Apple)으로 인증 왕복 확인 ← **최우선 스파이크**

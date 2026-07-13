@@ -1,11 +1,14 @@
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { config } from "./config.js";
-import { authInfoOf, bearerAuthMiddleware, protectedResourceMetadata } from "./auth.js";
+import { authInfoOf, bearerAuthMiddlewareFor, protectedResourceMetadata } from "./auth.js";
 import { supabaseForToken } from "./supabase.js";
 import { buildServer } from "./tools.js";
 import { createPhotoUploadRouter } from "./photoUpload.js";
-import { rateLimiter, requestLogger } from "./middleware.js";
+import { rateLimiter, requestBaseUrl, requestLogger } from "./middleware.js";
+
+/** 명시된 PUBLIC_URL 우선, 없으면 요청 헤더에서 자동 감지 */
+const publicUrlOf = (req: express.Request): string => config.publicUrl ?? requestBaseUrl(req);
 
 const app = express();
 // 리버스 프록시(TLS 종단) 뒤에서 req.ip가 실제 클라이언트 IP를 가리키도록
@@ -22,8 +25,8 @@ app.get("/healthz", (_req, res) => {
 // (경로 접미 형태 /.well-known/oauth-protected-resource/mcp 를 요청하는 클라이언트도 있어 둘 다 제공)
 app.get(
   ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"],
-  (_req, res) => {
-    res.json(protectedResourceMetadata);
+  (req, res) => {
+    res.json(protectedResourceMetadata(publicUrlOf(req)));
   },
 );
 
@@ -32,14 +35,18 @@ app.use("/upload", rateLimiter({ windowMs: 60_000, max: 30 }));
 app.use(createPhotoUploadRouter(supabaseForToken));
 
 // MCP 엔드포인트 — stateless: 요청마다 서버/트랜스포트를 새로 구성
-app.post("/mcp", rateLimiter({ windowMs: 60_000, max: 60 }), bearerAuthMiddleware, async (req, res) => {
+app.post(
+  "/mcp",
+  rateLimiter({ windowMs: 60_000, max: 60 }),
+  (req, res, next) => bearerAuthMiddlewareFor(publicUrlOf(req))(req, res, next),
+  async (req, res) => {
   try {
     const auth = authInfoOf(req);
     const supabase = supabaseForToken(auth.token);
     const server = buildServer(supabase, {
       userId: auth.clientId,
       userJwt: auth.token,
-      publicUrl: config.publicUrl,
+      publicUrl: publicUrlOf(req),
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -77,6 +84,6 @@ app.delete("/mcp", methodNotAllowed);
 
 app.listen(config.port, () => {
   console.log(`wherewasit-mcp listening on :${config.port}`);
-  console.log(`  resource:  ${config.publicUrl}/mcp`);
+  console.log(`  resource:  ${config.publicUrl ?? "(요청 Host 기반 자동 감지)"}/mcp`);
   console.log(`  auth:      ${config.supabaseUrl}/auth/v1`);
 });

@@ -1,4 +1,13 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
+
+/**
+ * PUBLIC_URL 미설정 시 요청 헤더로 공개 베이스 URL 유도.
+ * trust proxy 설정 하에 req.protocol은 X-Forwarded-Proto를 따른다.
+ */
+export function requestBaseUrl(req: Request): string {
+  const host = req.get("x-forwarded-host")?.split(",")[0].trim() || req.get("host");
+  return `${req.protocol}://${host}`;
+}
 
 /** 업로드 토큰 등 민감한 경로 세그먼트를 로그에서 가림 (1회용 토큰 유출 방지) */
 function maskPath(path: string): string {
