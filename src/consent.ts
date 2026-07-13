@@ -54,12 +54,14 @@ function consentPage(supabaseUrl: string, anonKey: string): string {
   <h1>어디떠라 접근 권한 요청</h1>
 
   <div id="login" class="hidden">
-    <p>계속하려면 어디떠라 계정 이메일로 로그인해주세요.</p>
+    <p>계속하려면 어디떠라 계정으로 로그인해주세요.</p>
+    <button id="kakao" class="primary" style="background:#FEE500;color:#191919">카카오로 로그인</button>
+    <p style="text-align:center;margin:14px 0 6px;font-size:13px">또는 이메일로</p>
     <input id="email" type="email" placeholder="이메일 주소" autocomplete="email">
-    <button id="sendOtp" class="primary">인증 코드 받기</button>
+    <button id="sendOtp" class="secondary">로그인 링크 받기</button>
     <div id="otpBox" class="hidden">
-      <input id="otp" inputmode="numeric" placeholder="이메일로 받은 6자리 코드">
-      <button id="verifyOtp" class="primary">확인</button>
+      <input id="otp" inputmode="numeric" placeholder="코드가 왔다면 여기 입력 (링크를 눌러도 됨)">
+      <button id="verifyOtp" class="secondary">코드 확인</button>
     </div>
   </div>
 
@@ -120,17 +122,30 @@ async function loadConsent() {
   setStatus("");
 }
 
+$("kakao").addEventListener("click", async () => {
+  setStatus("카카오로 이동 중…");
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "kakao",
+    options: { redirectTo: location.href },
+  });
+  if (error) setStatus("카카오 로그인 실패: " + error.message, true);
+});
+
 $("sendOtp").addEventListener("click", async () => {
   const email = $("email").value.trim();
   if (!email) return setStatus("이메일을 입력해주세요.", true);
-  setStatus("인증 코드 전송 중…");
+  setStatus("메일 전송 중…");
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { shouldCreateUser: false },
+    options: {
+      shouldCreateUser: false,
+      // 매직 링크가 authorization_id를 유지한 채 이 페이지로 복귀하도록
+      emailRedirectTo: location.href,
+    },
   });
   if (error) return setStatus("전송 실패: " + error.message + " (앱 가입 시 사용한 이메일인지 확인해주세요)", true);
   show("otpBox");
-  setStatus("이메일로 받은 6자리 코드를 입력해주세요.");
+  setStatus("메일이 전송되었습니다. 메일의 로그인 링크를 누르면 이 화면으로 돌아옵니다.");
 });
 
 $("verifyOtp").addEventListener("click", async () => {
