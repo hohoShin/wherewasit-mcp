@@ -1,0 +1,52 @@
+import type { RequestHandler } from "express";
+
+/** 업로드 토큰 등 민감한 경로 세그먼트를 로그에서 가림 (1회용 토큰 유출 방지) */
+function maskPath(path: string): string {
+  return path.replace(/^\/upload\/[^/?]+/, "/upload/<token>");
+}
+
+/** 요청 한 줄 로깅 — 헬스체크는 소음이라 제외 */
+export const requestLogger: RequestHandler = (req, res, next) => {
+  if (req.path === "/healthz") return next();
+  const start = Date.now();
+  res.on("finish", () => {
+    const ms = Date.now() - start;
+    console.log(
+      `${new Date().toISOString()} ${req.ip} ${req.method} ${maskPath(req.originalUrl)} ${res.statusCode} ${ms}ms`,
+    );
+  });
+  next();
+};
+
+/**
+ * IP별 고정 윈도우 rate limit (인메모리, 단일 인스턴스 전제).
+ * 초과 시 429. 윈도우가 지난 버킷은 주기적으로 정리해 메모리 누수를 막는다.
+ */
+export function rateLimiter(options: { windowMs: number; max: number }): RequestHandler {
+  const buckets = new Map<string, { count: number; windowStart: number }>();
+  let lastSweep = Date.now();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    if (now - lastSweep > options.windowMs) {
+      for (const [key, bucket] of buckets) {
+        if (now - bucket.windowStart > options.windowMs) buckets.delete(key);
+      }
+      lastSweep = now;
+    }
+
+    const key = req.ip ?? "unknown";
+    const bucket = buckets.get(key);
+    if (!bucket || now - bucket.windowStart > options.windowMs) {
+      buckets.set(key, { count: 1, windowStart: now });
+      return next();
+    }
+
+    bucket.count += 1;
+    if (bucket.count > options.max) {
+      res.status(429).json({ error: "요청이 너무 많습니다. 잠시 후 다시 시도해주세요." });
+      return;
+    }
+    next();
+  };
+}

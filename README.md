@@ -98,4 +98,5 @@ Apple은 웹 OAuth용 client secret으로 **.p8 개인키로 서명한 JWT**를 
 - [ ] B-3: Supabase OAuth AS 연동 + Claude 커넥터 인증 왕복 검증 ← 최우선 스파이크
   - [ ] 토큰 audience/resource 클레임 확인 후 aud 검증 추가 (`src/auth.ts` TODO)
 - [ ] B-4: RLS 격리 테스트 (2계정)
-- [ ] B-5: rate limit / 로깅
+- [x] B-5: rate limit / 로깅 — IP별 고정 윈도우(/mcp 60회/분, /upload 30회/분, 인메모리),
+  요청 한 줄 로깅(업로드 토큰 마스킹, healthz 제외), `trust proxy` 설정

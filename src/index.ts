@@ -5,8 +5,12 @@ import { authInfoOf, bearerAuthMiddleware, protectedResourceMetadata } from "./a
 import { supabaseForToken } from "./supabase.js";
 import { buildServer } from "./tools.js";
 import { createPhotoUploadRouter } from "./photoUpload.js";
+import { rateLimiter, requestLogger } from "./middleware.js";
 
 const app = express();
+// 리버스 프록시(TLS 종단) 뒤에서 req.ip가 실제 클라이언트 IP를 가리키도록
+app.set("trust proxy", 1);
+app.use(requestLogger);
 app.use(express.json());
 
 // 헬스체크 (Portainer/리버스 프록시용)
@@ -24,10 +28,11 @@ app.get(
 );
 
 // 사진 업로드 — MCP 툴이 발급한 1회용 토큰으로 인증 (Bearer 불필요)
+app.use("/upload", rateLimiter({ windowMs: 60_000, max: 30 }));
 app.use(createPhotoUploadRouter(supabaseForToken));
 
 // MCP 엔드포인트 — stateless: 요청마다 서버/트랜스포트를 새로 구성
-app.post("/mcp", bearerAuthMiddleware, async (req, res) => {
+app.post("/mcp", rateLimiter({ windowMs: 60_000, max: 60 }), bearerAuthMiddleware, async (req, res) => {
   try {
     const auth = authInfoOf(req);
     const supabase = supabaseForToken(auth.token);
