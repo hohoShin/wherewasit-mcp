@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { authInfoOf, bearerAuthMiddleware, protectedResourceMetadata } from "./auth.js";
 import { supabaseForToken } from "./supabase.js";
 import { buildServer } from "./tools.js";
+import { createPhotoUploadRouter } from "./photoUpload.js";
 
 const app = express();
 app.use(express.json());
@@ -22,12 +23,19 @@ app.get(
   },
 );
 
+// 사진 업로드 — MCP 툴이 발급한 1회용 토큰으로 인증 (Bearer 불필요)
+app.use(createPhotoUploadRouter(supabaseForToken));
+
 // MCP 엔드포인트 — stateless: 요청마다 서버/트랜스포트를 새로 구성
 app.post("/mcp", bearerAuthMiddleware, async (req, res) => {
   try {
     const auth = authInfoOf(req);
     const supabase = supabaseForToken(auth.token);
-    const server = buildServer(supabase);
+    const server = buildServer(supabase, {
+      userId: auth.clientId,
+      userJwt: auth.token,
+      publicUrl: config.publicUrl,
+    });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });

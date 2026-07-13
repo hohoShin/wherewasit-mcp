@@ -2,6 +2,17 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { issueUploadTicket } from "./photoUpload.js";
+
+/** 요청 사용자 컨텍스트 — 사진 업로드 티켓 발급에 필요 */
+export interface ServerContext {
+  /** JWT sub 클레임 (= Supabase user id) */
+  userId: string;
+  /** 검증된 사용자 JWT 원문 */
+  userJwt: string;
+  /** 업로드 링크의 베이스 URL */
+  publicUrl: string;
+}
 
 interface ItemRow {
   id: string;
@@ -193,7 +204,7 @@ async function resolvePlace(
 }
 
 /** 요청 사용자의 Supabase 클라이언트로 스코프된 MCP 서버 생성 (stateless — 요청마다 새로 구성) */
-export function buildServer(supabase: SupabaseClient): McpServer {
+export function buildServer(supabase: SupabaseClient, ctx: ServerContext): McpServer {
   const server = new McpServer({
     name: "wherewasit",
     version: "0.1.0",
@@ -437,6 +448,48 @@ export function buildServer(supabase: SupabaseClient): McpServer {
 
       const row = data as unknown as ItemRow;
       return textResult(`물건 정보를 수정했습니다.\n\n${formatItemDetail(row)}`);
+    },
+  );
+
+  server.registerTool(
+    "request_photo_upload",
+    {
+      title: "사진 업로드 링크",
+      description:
+        "물건에 사진을 첨부할 수 있는 1회용 업로드 링크를 발급합니다 (10분 유효). " +
+        "사용자가 브라우저에서 링크를 열어 사진을 선택하면 물건에 첨부되고 " +
+        "iOS 앱 동기화 시 모든 기기에 반영됩니다. 기존 사진이 있으면 교체됩니다.",
+      inputSchema: {
+        item_id: z.string().uuid().describe("find_item 결과에 포함된 물건 id (UUID)"),
+      },
+    },
+    async ({ item_id }) => {
+      const { data, error } = await supabase
+        .from("items")
+        .select("id, name")
+        .eq("id", item_id)
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (error) return errorResult(error);
+      if (!data) return textResult("해당 id의 물건을 찾지 못했습니다.");
+
+      const { token, ttlMinutes } = issueUploadTicket({
+        itemId: item_id,
+        itemName: data.name,
+        userId: ctx.userId,
+        userJwt: ctx.userJwt,
+      });
+      const url = `${ctx.publicUrl}/upload/${token}`;
+      return textResult(
+        [
+          `'${data.name}' 사진 업로드 링크 (${ttlMinutes}분 유효, 1회용):`,
+          url,
+          "",
+          "브라우저(휴대폰 가능)에서 링크를 열어 사진을 선택하면 자동으로 첨부됩니다.",
+          "터미널에서 올리려면:",
+          `curl -X POST -H "Content-Type: image/jpeg" --data-binary @사진.jpg "${url}"`,
+        ].join("\n"),
+      );
     },
   );
 

@@ -27,11 +27,32 @@ Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으�
 | `get_item_detail(item_id)` | 물건 상세 정보 |
 | `register_item(name, ...)` | 새 물건 등록 — 위치/수납공간을 **이름**으로 지정 (수납공간만 지정하면 위치 자동 연결), 메모·카테고리·태그·가격·구매일·유통기한·보증기한·바코드 지원 |
 | `update_item(item_id, ...)` | 물건 수정/이동 — 전달한 필드만 변경, `null`로 필드 비우기, 위치만 바꾸면 수납공간 연결 해제 |
+| `request_photo_upload(item_id)` | 사진 첨부용 **1회용 업로드 링크** 발급 (10분 유효) — 아래 "사진 업로드" 참고 |
 
 등록/수정 시 `id`는 서버가 `randomUUID()`로 생성하고(스키마에 DB default 없음),
 `updated_at`은 DB 트리거가 서버 시각으로 세팅하므로 iOS 앱의 pull 커서 동기화에 그대로 잡힌다.
 날짜 입력(`purchased_at`/`expires_at`/`warranty_expires_at`)은 **KST 자정**으로 정규화해 저장하고
 표시도 KST 기준 날짜로 변환한다 — iOS 앱의 로컬 자정 정규화(`Date+Korean.startOfDayLocal`)와 일치.
+
+### 사진 업로드
+
+사진 바이트는 LLM 컨텍스트를 통과할 수 없으므로(툴 인자는 모델이 생성하는 JSON),
+`request_photo_upload` 툴은 **1회용 업로드 링크**만 발급하고 실제 바이트는 브라우저/curl이
+서버(`src/photoUpload.ts`)로 직접 전송한다.
+
+```
+request_photo_upload(item_id)                # 티켓 발급 (인메모리, TTL 10분, 256bit 토큰)
+  → GET  /upload/:token                      # 업로드 페이지 (사진 선택, canvas로 JPEG 0.8 재인코딩)
+  → POST /upload/:token  (image/jpeg, ≤10MB) # Storage 업로드 + items.photo_path 갱신
+```
+
+- 저장 규약은 iOS 앱과 동일: Storage `item-photos/<user_id>/<UUID>.jpg`,
+  `items.photo_path = "Photos/<UUID>.jpg"` → **앱 동기화 엔진이 자동으로 각 기기에 다운로드**
+- 방어: 토큰 1회용(업로드 시도 시 즉시 소모) + TTL, JPEG 매직 바이트 검사, 10MB 제한,
+  Storage/DB 접근은 티켓에 보관한 사용자 JWT로 수행되어 RLS 격리 유지
+- 기존 사진 교체 시 이전 원격 객체는 best-effort로 삭제
+- 터미널 사용자는 `curl -X POST -H "Content-Type: image/jpeg" --data-binary @사진.jpg <링크>`
+- 티켓이 인메모리라 서버 재시작 시 발급된 링크는 무효 (단일 인스턴스 전제)
 
 ## 로컬 개발
 
