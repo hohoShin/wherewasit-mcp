@@ -205,10 +205,24 @@ async function resolvePlace(
 
 /** 요청 사용자의 Supabase 클라이언트로 스코프된 MCP 서버 생성 (stateless — 요청마다 새로 구성) */
 export function buildServer(supabase: SupabaseClient, ctx: ServerContext): McpServer {
-  const server = new McpServer({
-    name: "wherewasit",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "wherewasit",
+      version: "0.1.0",
+    },
+    {
+      instructions: [
+        "사용자의 집 안 물건 위치 기록 앱 '어디떠라(WhereWasIt)'의 개인 데이터에 접근한다.",
+        '- "~어디 뒀지?" → find_item으로 검색하고 위치 경로를 답한다. 상세 정보는 get_item_detail.',
+        "- 물건 등록은 register_item, 수정/이동은 update_item. 위치와 수납공간은 id가 아니라 이름으로 지정하며,",
+        "  사용자가 말한 위치가 모호하면 list_locations로 등록된 이름을 먼저 확인한다.",
+        "- update_item은 전달한 필드만 바꾸고, null을 주면 그 필드를 비운다.",
+        "- 사진 첨부는 request_photo_upload로 1회용 업로드 링크를 발급해 사용자에게 그대로 전달한다.",
+        "  채팅에 첨부된 이미지를 툴 인자로 넘길 수는 없다.",
+        "- 날짜는 YYYY-MM-DD 형식이며 한국 시간(KST) 기준으로 저장된다.",
+      ].join("\n"),
+    },
+  );
 
   server.registerTool(
     "find_item",
