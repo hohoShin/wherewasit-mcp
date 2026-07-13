@@ -59,10 +59,6 @@ function consentPage(supabaseUrl: string, anonKey: string): string {
     <p style="text-align:center;margin:14px 0 6px;font-size:13px">또는 이메일로</p>
     <input id="email" type="email" placeholder="이메일 주소" autocomplete="email">
     <button id="sendOtp" class="secondary">로그인 링크 받기</button>
-    <div id="otpBox" class="hidden">
-      <input id="otp" inputmode="numeric" placeholder="코드가 왔다면 여기 입력 (링크를 눌러도 됨)">
-      <button id="verifyOtp" class="secondary">코드 확인</button>
-    </div>
   </div>
 
   <div id="consent" class="hidden">
@@ -144,17 +140,7 @@ $("sendOtp").addEventListener("click", async () => {
     },
   });
   if (error) return setStatus("전송 실패: " + error.message + " (앱 가입 시 사용한 이메일인지 확인해주세요)", true);
-  show("otpBox");
   setStatus("메일이 전송되었습니다. 메일의 로그인 링크를 누르면 이 화면으로 돌아옵니다.");
-});
-
-$("verifyOtp").addEventListener("click", async () => {
-  const email = $("email").value.trim();
-  const token = $("otp").value.trim();
-  setStatus("확인 중…");
-  const { error } = await supabase.auth.verifyOtp({ email, token, type: "email" });
-  if (error) return setStatus("코드 확인 실패: " + error.message, true);
-  await loadConsent();
 });
 
 $("approve").addEventListener("click", async () => {
