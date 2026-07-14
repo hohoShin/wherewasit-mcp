@@ -27,6 +27,8 @@ Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으�
 | `get_item_detail(item_id)` | 물건 상세 정보 |
 | `register_item(name, ...)` | 새 물건 등록 — 위치/수납공간을 **이름**으로 지정 (수납공간만 지정하면 위치 자동 연결), 메모·카테고리·태그·가격·구매일·유통기한·보증기한·바코드 지원 |
 | `update_item(item_id, ...)` | 물건 수정/이동 — 전달한 필드만 변경, `null`로 필드 비우기, 위치만 바꾸면 수납공간 연결 해제 |
+| `register_location(name, container_names?)` | 새 위치 등록 (수납공간들 일괄 생성 가능), 중복 이름 거부 |
+| `register_container(location_name, name)` | 기존 위치에 수납공간 추가 |
 | `request_photo_upload(item_id)` | 사진 첨부용 **1회용 업로드 링크** 발급 (10분 유효) — 아래 "사진 업로드" 참고 |
 
 등록/수정 시 `id`는 서버가 `randomUUID()`로 생성하고(스키마에 DB default 없음),

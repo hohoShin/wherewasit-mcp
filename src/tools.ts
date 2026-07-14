@@ -216,6 +216,7 @@ export function buildServer(supabase: SupabaseClient, ctx: ServerContext): McpSe
         '- "~어디 뒀지?" → find_item으로 검색하고 위치 경로를 답한다. 상세 정보는 get_item_detail.',
         "- 물건 등록은 register_item, 수정/이동은 update_item. 위치와 수납공간은 id가 아니라 이름으로 지정하며,",
         "  사용자가 말한 위치가 모호하면 list_locations로 등록된 이름을 먼저 확인한다.",
+        "- 없는 위치/수납공간은 register_location, register_container로 만들 수 있다.",
         "- update_item은 전달한 필드만 바꾸고, null을 주면 그 필드를 비운다.",
         "- 사진 첨부는 request_photo_upload로 1회용 업로드 링크를 발급해 사용자에게 그대로 전달한다.",
         "  채팅에 첨부된 이미지를 툴 인자로 넘길 수는 없다.",
@@ -462,6 +463,94 @@ export function buildServer(supabase: SupabaseClient, ctx: ServerContext): McpSe
 
       const row = data as unknown as ItemRow;
       return textResult(`물건 정보를 수정했습니다.\n\n${formatItemDetail(row)}`);
+    },
+  );
+
+  server.registerTool(
+    "register_location",
+    {
+      title: "위치 등록",
+      description:
+        "새 보관 위치를 등록합니다 (예: 거실, 창고). container_names로 수납공간들을 함께 만들 수 있습니다. " +
+        '예: "베란다에 수납장이랑 공구함 만들어줘"',
+      inputSchema: {
+        name: z.string().min(1).describe('위치 이름 (예: "베란다")'),
+        container_names: z
+          .array(z.string().min(1))
+          .optional()
+          .describe('함께 만들 수납공간 이름 목록 (예: ["수납장", "공구함"])'),
+      },
+    },
+    async ({ name, container_names }) => {
+      const { data: existing, error: listError } = await supabase
+        .from("locations")
+        .select("id, name")
+        .is("deleted_at", null);
+      if (listError) return errorResult(listError);
+
+      const trimmed = name.trim();
+      if ((existing ?? []).some((l) => normalizeName(l.name) === normalizeName(trimmed))) {
+        return errorText(`'${trimmed}' 위치가 이미 있습니다. list_locations로 확인해보세요.`);
+      }
+
+      const locationId = randomUUID();
+      const { error: insertError } = await supabase
+        .from("locations")
+        .insert({ id: locationId, name: trimmed });
+      if (insertError) return errorText(`위치 등록 중 오류가 발생했습니다: ${insertError.message}`);
+
+      const containers = (container_names ?? []).map((c) => c.trim()).filter(Boolean);
+      if (containers.length > 0) {
+        const { error: containerError } = await supabase.from("containers").insert(
+          containers.map((c) => ({ id: randomUUID(), location_id: locationId, name: c })),
+        );
+        if (containerError) {
+          return errorText(
+            `위치 '${trimmed}'는 만들었지만 수납공간 등록에 실패했습니다: ${containerError.message}`,
+          );
+        }
+      }
+
+      const lines = [`'${trimmed}' 위치를 등록했습니다.`];
+      if (containers.length > 0) {
+        lines.push(`수납공간: ${containers.join(", ")}`);
+      }
+      return textResult(lines.join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "register_container",
+    {
+      title: "수납공간 등록",
+      description: '기존 위치에 수납공간을 추가합니다. 예: "거실에 TV장 오른쪽 서랍 추가해줘"',
+      inputSchema: {
+        location_name: z.string().min(1).describe('수납공간이 속할 위치 이름 (예: "거실")'),
+        name: z.string().min(1).describe('수납공간 이름 (예: "TV장 오른쪽 서랍")'),
+      },
+    },
+    async ({ location_name, name }) => {
+      const place = await resolvePlace(supabase, location_name, undefined);
+      if ("errorMessage" in place) return errorText(place.errorMessage);
+
+      const { data: siblings, error: listError } = await supabase
+        .from("containers")
+        .select("id, name")
+        .eq("location_id", place.locationId)
+        .is("deleted_at", null);
+      if (listError) return errorResult(listError);
+
+      const trimmed = name.trim();
+      if ((siblings ?? []).some((c) => normalizeName(c.name) === normalizeName(trimmed))) {
+        return errorText(`'${location_name}'에 '${trimmed}' 수납공간이 이미 있습니다.`);
+      }
+
+      const { error: insertError } = await supabase
+        .from("containers")
+        .insert({ id: randomUUID(), location_id: place.locationId, name: trimmed });
+      if (insertError) return errorText(`수납공간 등록 중 오류가 발생했습니다: ${insertError.message}`);
+
+      return textResult(`'${location_name}' 위치에 '${trimmed}' 수납공간을 추가했습니다.`);
     },
   );
 
