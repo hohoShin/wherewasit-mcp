@@ -214,6 +214,7 @@ export function buildServer(supabase: SupabaseClient, ctx: ServerContext): McpSe
       instructions: [
         "사용자의 집 안 물건 위치 기록 앱 '어디떠라(WhereWasIt)'의 개인 데이터에 접근한다.",
         '- "~어디 뒀지?" → find_item으로 검색하고 위치 경로를 답한다. 상세 정보는 get_item_detail.',
+        '- "~에 넣었어/뒀어" 같은 서술형 발화도 물건 등록(register_item) 또는 이동(update_item) 요청으로 해석한다.',
         "- 물건 등록은 register_item, 수정/이동은 update_item. 위치와 수납공간은 id가 아니라 이름으로 지정하며,",
         "  사용자가 말한 위치가 모호하면 list_locations로 등록된 이름을 먼저 확인한다.",
         "- 없는 위치/수납공간은 register_location, register_container로 만들 수 있다.",
