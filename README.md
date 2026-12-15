@@ -1,10 +1,12 @@
 # wherewasit-mcp
 
+> **상태:** Kakao PlayMCP에 등록된 원격 MCP 서버입니다. 연동 대상인 iOS 앱은 미출시 개인 프로젝트이며, 학습과 포트폴리오 목적으로 공개합니다. 라이선스는 [MIT](LICENSE)입니다.
+
 [WhereWasIt](https://github.com/hohoShin/WhereWasIt) (어디떠라 — 집 안 물건 위치 기록 iOS 앱)의 원격 MCP 서버.
 
 Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으면 사용자의 물건 위치를 조회해 답할 수 있게 한다.
 
-전체 구현 계획: 앱 레포의 [docs/v1.2-implementation-plan.md](https://github.com/hohoShin/WhereWasIt/blob/feature/v1.2-sync-mcp/docs/v1.2-implementation-plan.md) Phase B 참고.
+전체 구현 계획: 앱 레포의 [docs/v1.2-implementation-plan.md](https://github.com/hohoShin/WhereWasIt/blob/main/docs/v1.2-implementation-plan.md) Phase B 참고.
 
 ## 아키텍처
 
