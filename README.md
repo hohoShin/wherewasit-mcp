@@ -17,7 +17,7 @@ Claude 등 AI 클라이언트에서 "드라이버 어디 뒀지?"라고 물으�
   - Bearer 토큰을 Supabase JWKS(`jose`)로 서명·issuer 검증 (SDK `requireBearerAuth` 미들웨어)
   - 검증된 사용자 JWT를 `supabase-js`의 `accessToken` 옵션으로 pass-through → **사용자 격리는 DB의 RLS가 강제**
   - `service_role` 키는 어디에도 사용하지 않음
-- **배포**: 자체 DigitalOcean 서버 — Docker 이미지를 **Portainer 스택**으로 배포
+- **배포**: Docker 이미지로 빌드해 자체 서버에 배포
   - Claude 커넥터는 HTTPS 필수 → 리버스 프록시에 서브도메인 + TLS 연결 (예: `mcp.<도메인>` → `:3000`)
 
 ## 노출 툴
@@ -66,13 +66,13 @@ npm install
 npm run dev            # tsx watch
 ```
 
-## 배포 (Portainer)
+## 배포
 
 1. **Supabase 사전 조건**
    - WhereWasIt 앱과 같은 프로젝트 사용 (스키마/RLS는 앱 레포 `supabase/migrations/` 적용됨)
    - **비대칭 JWT 서명 키 활성화** (Dashboard > Settings > JWT Keys) — 레거시 HS256 방식은 JWKS 미제공
    - **OAuth Server + Dynamic Client Registration 활성화** (Dashboard > Authentication > OAuth Server) — redirect URI 화이트리스트 설정
-2. Portainer > Stacks > Add stack > **Repository**에 이 레포 지정 (`docker-compose.yml` 사용)
+2. 서버에서 `docker-compose.yml`로 이미지를 빌드해 컨테이너 실행 (`docker compose up -d --build`)
 3. 환경변수 입력: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `PUBLIC_URL`(예: `https://mcp.example.com`)
    - `PUBLIC_URL`은 **선택** — 미설정 시 요청의 Host/X-Forwarded-* 헤더로 자동 감지하므로,
      배포 후에야 엔드포인트가 나오는 플랫폼이면 비워두고 시작해도 된다.
@@ -101,7 +101,7 @@ Apple은 웹 OAuth용 client secret으로 **.p8 개인키로 서명한 JWT**를 
 ## 상태
 
 - [x] B-1: 스켈레톤 — Express + Streamable HTTP + JWKS 인증 미들웨어 + 툴 3종 + Docker
-- [ ] B-2: DO 서버 Portainer 스택 배포 + HTTPS 서브도메인 연결
+- [ ] B-2: 자체 서버에 Docker로 배포 + HTTPS 서브도메인 연결
 - [ ] B-3: Supabase OAuth AS 연동 + Claude 커넥터 인증 왕복 검증 ← 최우선 스파이크
   - [ ] 토큰 audience/resource 클레임 확인 후 aud 검증 추가 (`src/auth.ts` TODO)
 - [ ] B-4: RLS 격리 테스트 (2계정)
